@@ -146,6 +146,10 @@
 	desc = "Одноразовый автоимплантер, содержащий в себе беспроводную систему взлома \"Бинят\". Имплант можно достать отверткой, но вставить назад уже нельзя."
 	storedorgan = new /obj/item/organ/internal/cyberimp/brain/hackerman_deck
 
+/obj/item/autoimplanter/oneuse/cybersun_sandevistan
+	name = "autoimplanter (Cybersun Sandevistan)"
+	storedorgan = new /obj/item/organ/internal/cyberimp/brain/sandevistan/cybersun
+
 /obj/item/autoimplanter/oneuse/sensory_enhancer
 	desc = "Одноразовый автоимплантер, содержащий в себе сенсорный компьютер \"Кани-Лаака\". Имплант можно достать отверткой, но вставить назад уже нельзя."
 	storedorgan = new /obj/item/organ/internal/cyberimp/brain/sensory_enhancer

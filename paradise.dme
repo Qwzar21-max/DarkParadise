@@ -4878,6 +4878,7 @@
 #include "code\modules\surgery\organs\augments_legs.dm"
 #include "code\modules\surgery\organs\augments_shawarma_spit.dm"
 #include "code\modules\surgery\organs\augments_tail.dm"
+#include "code\modules\surgery\organs\augments_sandevistan.dm"
 #include "code\modules\surgery\organs\autoimplanter.dm"
 #include "code\modules\surgery\organs\blood.dm"
 #include "code\modules\surgery\organs\body_egg.dm"

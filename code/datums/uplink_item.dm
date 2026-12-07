@@ -2471,6 +2471,13 @@
 	uplinktypes = list(UPLINK_TYPE_TRAITOR, UPLINK_TYPE_NUCLEAR, UPLINK_TYPE_SST)
 	cost = 30 // Probably slightly less useful than an emag with heat / cooldown, but I am not going to make it cheaper or everyone picks it over emag
 
+/datum/uplink_item/cyber_implants/cybersun_sandevistan
+	name = "Сандевистан Cybersun"
+	desc = "Военный нейроускоритель. На шесть секунд разгоняет нервную систему: вы двигаетесь быстрее и не выдыхаетесь. Выдерживает четыре разгона подряд, пятый убивает. Поставляется в самоуничтожающемся автоимплантере."
+	item = /obj/item/autoimplanter/oneuse/cybersun_sandevistan
+	cost = 50
+	uplinktypes = list(UPLINK_TYPE_TRAITOR)
+
 /datum/uplink_item/cyber_implants/sensory_enhancer
 	name = "Автоимплантер сенсорного компьютера \"Кани-Лаака\""
 	desc = "Предупреждение об эпилепсии: наркотик имеет яркие визуальные эффекты! \

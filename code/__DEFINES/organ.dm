@@ -37,6 +37,7 @@
 #define INTERNAL_ORGAN_STOMACH "stomach"
 #define INTERNAL_ORGAN_HEART_DRIVE "heartdrive"
 #define INTERNAL_ORGAN_BRAIN_ANTIDROP "brain_antidrop"
+#define INTERNAL_ORGAN_BRAIN_SANDEVISTAN "brain_sandevistan"
 #define INTERNAL_ORGAN_BRAIN_ANTISTUN "brain_antistun"
 #define INTERNAL_ORGAN_BRAIN_ANTISLEEP "brain_antisleep"
 #define INTERNAL_ORGAN_BRAIN_CLOWNVOICE "brain_clownvoice"

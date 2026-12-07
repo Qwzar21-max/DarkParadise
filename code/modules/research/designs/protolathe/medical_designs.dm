@@ -376,6 +376,24 @@
 	build_path = /obj/item/organ/internal/cyberimp/arm/razorwire
 	category = list(PROTOLATHE_CATEGORY_MEDICAL)
 
+/datum/design/cyberimp_sandevistan_cybersun
+	id = "ci-sandevistan-cybersun"
+	req_tech = list(RESEARCH_TREE_MATERIALS = 7, RESEARCH_TREE_BIOTECH = 7, RESEARCH_TREE_PROGRAMMING = 7, RESEARCH_TREE_COMBAT = 7, RESEARCH_TREE_ILLEGAL = 5)
+	build_type = PROTOLATHE | MECHFAB
+	construction_time = 150
+	materials = list(MAT_METAL = 4000, MAT_GLASS = 3000, MAT_SILVER = 3000, MAT_GOLD = 2000, MAT_DIAMOND = 2000, MAT_BLUESPACE = 1500)
+	build_path = /obj/item/organ/internal/cyberimp/brain/sandevistan/cybersun
+	category = list(PROTOLATHE_CATEGORY_MEDICAL)
+
+/datum/design/cyberimp_sandevistan
+	id = "ci-sandevistan"
+	req_tech = list(RESEARCH_TREE_MATERIALS = 7, RESEARCH_TREE_BIOTECH = 7, RESEARCH_TREE_PROGRAMMING = 7, RESEARCH_TREE_COMBAT = 7)
+	build_type = PROTOLATHE | MECHFAB
+	construction_time = 80
+	materials = list(MAT_METAL = 3000, MAT_GLASS = 2000, MAT_SILVER = 1500, MAT_GOLD = 1000)
+	build_path = /obj/item/organ/internal/cyberimp/brain/sandevistan
+	category = list(PROTOLATHE_CATEGORY_MEDICAL)
+
 /datum/design/cyberimp_sensory_enhancer
 	id = "ci-sensory-enhancer"
 	req_tech = list(RESEARCH_TREE_COMBAT = 7, RESEARCH_TREE_BIOTECH = 7, RESEARCH_TREE_ILLEGAL = 5)
