@@ -563,6 +563,12 @@ export const StripMenu = (_props: unknown) => {
                       }}
                     >
                       <Box
+                        onContextMenu={(event) => {
+                          if (event.altKey) {
+                            event.preventDefault();
+                            act('alt_right', { key: keyAtSpot });
+                          }
+                        }}
                         style={{
                           position: 'relative',
                           width: '100%',

@@ -4,9 +4,9 @@
 #define SMITE_HALLUCIONATE "Вызвать галлюцинации"
 #define SMITE_COLD "Заморозить"
 #define SMITE_COOKIE "Проклятое печенье"
-#define SMITE_HRP "ХРП опухоль"
 
 // On:
+#define SMITE_HRP "ХРП опухоль"
 #define SMITE_LIGHTING "Удар молнией"
 #define SMITE_GIB "Разорвать на органы"
 #define SMITE_BRAINLOSS "Повредить мозг"
@@ -50,6 +50,7 @@ GLOBAL_LIST_INIT(smites_not_human, list(
 ))
 
 GLOBAL_LIST_INIT(smites_human, list(
+	SMITE_HRP = /datum/smite/hrp,
 	SMITE_BRAINLOSS = /datum/smite/brainloss,
 	SMITE_HONKTUMOR = /datum/smite/honktumor,
 	SMITE_CLUWNE = /datum/smite/cluwne,

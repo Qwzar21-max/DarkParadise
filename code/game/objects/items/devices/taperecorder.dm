@@ -13,6 +13,8 @@
 	tts_seed = "Xenia"
 	/// If its currently recording.
 	var/recording = FALSE
+	/// Identifies the current recording loop if recording is restarted while a previous loop sleeps.
+	var/recording_session = 0
 	/// If its playing back auto via atom_say.
 	var/playing = FALSE
 	/// The amount of time between something said during playback.
@@ -27,6 +29,8 @@
 	var/datum/looping_sound/tape_recorder_hiss/soundloop
 	/// Sound or loud mode
 	var/silent_mode = FALSE
+	/// Whether the recorder uses its built-in microphone.
+	var/records_locally = TRUE
 
 /obj/item/taperecorder/empty
 	starts_with_tape = FALSE
@@ -37,7 +41,8 @@
 		mytape = new /obj/item/tape/random(src)
 		update_icon(UPDATE_ICON_STATE)
 	soundloop = new(src)
-	become_hearing_sensitive()
+	if(records_locally)
+		become_hearing_sensitive()
 
 /obj/item/taperecorder/Destroy()
 	QDEL_NULL(mytape)
@@ -188,6 +193,7 @@
 
 	if(mytape.used_capacity < mytape.max_capacity)
 		recording = TRUE
+		var/session = ++recording_session
 		recorder_say("Запись началась.")
 		update_sound()
 		update_icon(UPDATE_ICON_STATE)
@@ -202,13 +208,14 @@
 		var/used = mytape.used_capacity	//to stop runtimes when you eject the tape
 		var/max = mytape.max_capacity
 		for(used, used < max)
-			if(recording == FALSE)
-				break
+			if(!recording || session != recording_session)
+				return
 			mytape.used_capacity++
 			used++
 			mytape.remaining_capacity = mytape.max_capacity - mytape.used_capacity
 			sleep(1 SECONDS)
-		stop()
+		if(recording && session == recording_session)
+			stop()
 	else
 		recorder_say("Кассета заполнена.")
 		playsound(src, 'sound/items/taperecorder/taperecorder_stop.ogg', 50, FALSE)
@@ -282,12 +289,12 @@
 
 /obj/item/taperecorder/Hear(atom/movable/speaker, datum/language/message_language, raw_message, radio_freq, radio_freq_name, radio_freq_color, list/spans, list/message_mods = list(), message_range)
 	. = ..()
-	if(!mytape || !recording || !isliving(speaker))
+	if(!records_locally || !mytape || !recording || !isliving(speaker))
 		return
 
-	var/mob/living/M = speaker
-	var/msg = raw_message
+	record_speech(speaker, raw_message)
 
+/obj/item/taperecorder/proc/record_speech(mob/living/M, msg)
 	var/ending = copytext(msg, length(msg))
 	mytape.timestamp += mytape.used_capacity
 	var/datum/tape_piece/piece = new()
@@ -308,7 +315,7 @@
 	mytape.storedinfo += piece
 
 /obj/item/taperecorder/hear_message(mob/living/M, msg)
-	if(mytape && recording)
+	if(records_locally && mytape && recording)
 		mytape.timestamp += mytape.used_capacity
 		var/datum/tape_piece/piece = new()
 		piece.time = mytape.used_capacity

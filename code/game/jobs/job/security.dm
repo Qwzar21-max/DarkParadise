@@ -153,6 +153,7 @@
 	l_hand = /obj/item/storage/briefcase/crimekit
 	backpack_contents = list(
 		/obj/item/storage/box/evidence = 1,
+		/obj/item/storage/box/wiretap = 1,
 		/obj/item/melee/baton/telescopic = 1,
 		/obj/item/security_voucher/detective = 1,
 	)

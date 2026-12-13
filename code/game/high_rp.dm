@@ -1,3 +1,6 @@
+#define HRP_BRUTE_MULTIPLIER 1.5
+#define HRP_BONE_FRAGILITY_MULTIPLIER 2
+
 /obj/item/organ/internal/high_rp_tumor
 	slot = INTERNAL_ORGAN_HIGHRP_TUMOR
 	unremovable = TRUE
@@ -10,13 +13,24 @@
 
 /obj/item/organ/internal/high_rp_tumor/insert(mob/living/carbon/target, special = ORGAN_MANIPULATION_DEFAULT)
 	. = ..()
+	if(. && ishuman(target))
+		var/mob/living/carbon/human/human_target = target
+		human_target.physiology.brute_mod *= HRP_BRUTE_MULTIPLIER
+		human_target.physiology.bone_fragility *= HRP_BONE_FRAGILITY_MULTIPLIER
 	if(. && target)
 		to_chat(target, span_userdanger("Вы чувствуете неприятное шевеление в груди... Внутренний голос подсказывает, что теперь придётся дышать самостоятельно!"))
 
 /obj/item/organ/internal/high_rp_tumor/remove(mob/living/carbon/target, special = ORGAN_MANIPULATION_DEFAULT)
+	if(ishuman(owner))
+		var/mob/living/carbon/human/human_owner = owner
+		human_owner.physiology.brute_mod /= HRP_BRUTE_MULTIPLIER
+		human_owner.physiology.bone_fragility /= HRP_BONE_FRAGILITY_MULTIPLIER
 	. = ..()
 	if(. && target)
 		to_chat(target, span_userdanger("Вы чувствуете, что Вам более не требуется дышать самостоятельно!"))
+
+#undef HRP_BRUTE_MULTIPLIER
+#undef HRP_BONE_FRAGILITY_MULTIPLIER
 
 /mob/living/carbon/human/proc/curse_high_rp(delay = 30 SECONDS, oxyloss = 45)
 	var/obj/item/organ/internal/high_rp_tumor/hrp_tumor = new

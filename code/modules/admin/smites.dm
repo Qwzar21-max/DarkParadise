@@ -335,36 +335,49 @@
 	to_chat(target, span_userdanger("[DECLENT_RU_CAP(mob, NOMINATIVE)] появляется из воздуха! Боги наказали вас за [reason]!"))
 	logmsg = "summon angry [mob]."
 
-// MARK: HRP (off)
+// MARK: HRP
 /datum/smite/hrp
 	name = SMITE_HRP
-	desc = "Подсадите в грешника опухоль ХРП."
+	desc = "Усиливает физический урон, повышает риск переломов и заставляет дышать вручную. Повторное применение снимает эффект."
 	category = SMITE_CATEGORY_CONTROL
 
-/datum/smite/hrp/apply_effect(mob/living/carbon/human/target, reason) // silent
+/datum/smite/hrp/apply_effect(mob/living/carbon/human/target, reason)
+	if(!ishuman(target))
+		return
 	var/obj/item/organ/internal/high_rp_tumor/hrp_tumor = target.get_int_organ(/obj/item/organ/internal/high_rp_tumor)
 	if(hrp_tumor)
 		hrp_tumor.remove(target)
 		qdel(hrp_tumor)
-		LAZYREMOVE(target.mind.curses, "high_rp")
+		if(target.mind)
+			LAZYREMOVE(target.mind.curses, "high_rp")
 		logmsg = "high rp(cure)"
 		return
 
 	var/list/effect_variants = list("15 - 50", "30 - 45", "30 - 75",
-	"30 - 100", "60 - 100", "60 - 150", "60 - 200", "custom")
-	var/effect_strength = tgui_input_list(src, "Какую силу эффекта вы хотите? (задержка в секундах — урон гипоксией)", effect_variants)
+		"30 - 100", "60 - 100", "60 - 150", "60 - 200", "custom")
+	var/effect_strength = tgui_input_list(usr, "Выберите задержку в секундах и урон гипоксией.", name, effect_variants, "30 - 45")
+	if(isnull(effect_strength))
+		return
+
 	var/pdelay
 	var/oxy_dmg
 	if(effect_strength == "custom")
-		pdelay = tgui_input_number(src, "Выберите задержку между качанием крови.")
-		oxy_dmg = tgui_input_number(src, "Выберите урон гипоксией.")
+		pdelay = tgui_input_number(usr, "Выберите задержку между вдохами.", name, 30, min_value = 1)
+		if(isnull(pdelay))
+			return
+		oxy_dmg = tgui_input_number(usr, "Выберите урон гипоксией.", name, 45)
+		if(isnull(oxy_dmg))
+			return
 	else
 		var/list/strength = text2numlist(effect_strength, " - ")
 		pdelay = strength[1]
 		oxy_dmg = strength[2]
 
-	target.curse_high_rp(pdelay * 10, oxy_dmg)
-	LAZYADD(target.mind.curses, "high_rp")
+	if(QDELETED(target) || target.get_int_organ(/obj/item/organ/internal/high_rp_tumor))
+		return
+	target.curse_high_rp(pdelay SECONDS, oxy_dmg)
+	if(target.mind)
+		LAZYOR(target.mind.curses, "high_rp")
 	logmsg = "high rp([pdelay] - [oxy_dmg])"
 
 // MARK: Demote
