@@ -150,6 +150,10 @@
 		return
 	GLOB.move_manager.stop_looping(src)
 	charge_turf = T
+	// Wake nearby drones during the wind-up, before their normal one-second decision tick.
+	for(var/mob/living/simple_animal/hostile/mining_drone/bot in view(7, src))
+		if(!bot.client)
+			bot.next_decision = world.time
 	setDir(dir)
 	var/obj/effect/temp_visual/decoy/D = new /obj/effect/temp_visual/decoy(loc,src)
 	animate(D, alpha = 0, color = "#FF0000", transform = matrix()*2, time = 3)

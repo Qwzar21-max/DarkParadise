@@ -38,6 +38,13 @@
 	return ..()
 
 /obj/projectile/kinetic/prehit(atom/target)
+	// The firing lane can change while a minebot projectile is in flight.
+	if(istype(firer, /mob/living/simple_animal/hostile/mining_drone))
+		var/mob/living/simple_animal/hostile/mining_drone/bot = firer
+		if((isliving(target) && !bot.hostile_fauna(target)) || istype(target, /turf/simulated/mineral/gibtonite))
+			prehit_cancelled = TRUE
+			qdel(src)
+			return FALSE
 	. = ..()
 	if(.)
 		if(kinetic_gun)

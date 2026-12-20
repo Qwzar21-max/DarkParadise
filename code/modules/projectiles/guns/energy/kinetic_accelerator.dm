@@ -542,10 +542,16 @@
 	if(turf_aoe)
 		for(var/T in RANGE_TURFS(1, target_turf) - target_turf)
 			if(ismineralturf(T))
+				if(istype(K.firer, /mob/living/simple_animal/hostile/mining_drone) && istype(T, /turf/simulated/mineral/gibtonite))
+					continue
 				var/turf/simulated/mineral/M = T
 				M.attempt_drill(K.firer)
 	if(modifier)
 		for(var/mob/living/L in range(1, target_turf) - K.firer - target)
+			if(istype(K.firer, /mob/living/simple_animal/hostile/mining_drone))
+				var/mob/living/simple_animal/hostile/mining_drone/bot = K.firer
+				if(!bot.hostile_fauna(L))
+					continue
 			var/armor = L.run_armor_check(K.def_zone, K.flag, "", "", K.armour_penetration)
 			L.apply_damage(K.damage * modifier, K.damage_type, K.def_zone, armor)
 			to_chat(L, span_userdanger("Вас поражает [K.declent_ru(NOMINATIVE)]!"))
@@ -620,6 +626,9 @@
 		INSTRUMENTAL = "модификацией прохождения сквозь шахтоботов",
 		PREPOSITIONAL = "модификации прохождения сквозь шахтоботов"
 	)
+
+/obj/item/borg/upgrade/modkit/minebot_passthrough/modify_projectile(obj/projectile/kinetic/K)
+	K.ignored_mob_types = typecacheof(/mob/living/simple_animal/hostile/mining_drone)
 
 /obj/item/borg/upgrade/modkit/human_passthrough
 	name = "human passthrough"
