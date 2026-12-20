@@ -1071,6 +1071,9 @@
 		PREPOSITIONAL = "закалённом вулканическом базальте",
 	)
 
+/turf/simulated/mineral/gibtonite/proc/is_detonating()
+	return stage == GIBTONITE_ACTIVE
+
 #undef GIBTONITE_UNSTRUCK
 #undef GIBTONITE_ACTIVE
 #undef GIBTONITE_STABLE

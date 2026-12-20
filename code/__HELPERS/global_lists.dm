@@ -351,7 +351,16 @@
 	)
 	prize_list["Minebot"] = list(
 		EQUIPMENT("Nanotrasen Minebot", /obj/item/mining_drone_cube, 800),
+		EQUIPMENT("Advanced Minebot Mk II", /obj/item/mining_drone_cube/advanced, 1600),
+		EQUIPMENT("Minebot Controller", /obj/item/minebot_controller, 500),
 		EQUIPMENT("Minebot AI Upgrade", /obj/item/slimepotion/sentience/mining, 1000),
+		EQUIPMENT("Minebot Ore Collector Upgrade", /obj/item/mine_bot_upgrade/collector, 1000),
+		EQUIPMENT("Minebot Mobility Upgrade", /obj/item/mine_bot_upgrade/mobility, 1250),
+		EQUIPMENT("Minebot Mineral Scanner Upgrade", /obj/item/mine_bot_upgrade/scanner, 2000),
+		EQUIPMENT("Minebot Self-Repair Module", /obj/item/mine_bot_upgrade/repair, 2000),
+		EQUIPMENT("Minebot Logistics Module", /obj/item/mine_bot_upgrade/logistics, 3000),
+		EQUIPMENT("Minebot Emergency Beacon", /obj/item/mine_bot_upgrade/beacon, 500),
+		EQUIPMENT("Minebot Rescue Module", /obj/item/mine_bot_upgrade/rescue, 1800),
 		EQUIPMENT("Minebot Armor Upgrade", /obj/item/mine_bot_upgrade/health, 400),
 		EQUIPMENT("Minebot Cooldown Upgrade", /obj/item/borg/upgrade/modkit/cooldown/haste/minebot, 600),
 		EQUIPMENT("Minebot Melee Upgrade", /obj/item/mine_bot_upgrade, 400),
