@@ -8,7 +8,7 @@
 	selection_activated_message = span_notice_alt("You prepare a blessing. Click on a target to start blessing.")
 	selection_deactivated_message = span_notice_alt("The crew will be blessed another time.")
 	cooldown_min = 2 SECONDS
-	action_icon_state = "shield"
+	action_icon_state = "blessed"
 	need_active_overlay = TRUE
 
 /obj/effect/proc_holder/spell/chaplain_bless/create_new_targeting()
