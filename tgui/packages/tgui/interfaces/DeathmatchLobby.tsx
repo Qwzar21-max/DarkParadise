@@ -22,7 +22,6 @@ type Player = {
   key: string;
   loadout: string;
   ready: BooleanLike;
-  mob: string;
 };
 
 type Modifier = {
@@ -56,7 +55,8 @@ type Data = {
   modifiers: Modifier[];
   observers: Player[];
   players: Player[];
-  playing: BooleanLike;
+  playing: number;
+  loading: BooleanLike;
   self: string;
 };
 
@@ -68,15 +68,19 @@ export const DeathmatchLobby = (props) => {
     mod_menu_open,
     observers = [],
     players = [],
+    playing,
+    map,
     self,
   } = data;
 
-  const allReady = players.every((player) => player.ready);
+  const allReady =
+    players.length >= map.min_players && players.every((player) => player.ready);
 
-  const fullAccess = !!host || !!admin;
+  const fullAccess = !playing && (!!host || !!admin);
   const showMenu = fullAccess && !!mod_menu_open;
 
   const isObserver = observers.find((observer) => observer.key === self);
+  const isPlayer = players.some((player) => player.key === self);
 
   return (
     <Window title="Deathmatch Lobby" width={560} height={480}>
@@ -97,8 +101,9 @@ export const DeathmatchLobby = (props) => {
             <Section>
               <Stack fill>
                 <Stack.Item grow>
-                  {!!admin && (
+                  {!!admin && !playing && (
                     <Button
+                      disabled={!players.length}
                       icon="exclamation"
                       color="caution"
                       onClick={() => act('admin', { func: 'Force start' })}
@@ -108,15 +113,27 @@ export const DeathmatchLobby = (props) => {
                   )}
                 </Stack.Item>
                 <Stack.Item>
-                  <Button color="caution" onClick={() => act('observe')}>
+                  <Button
+                    color="caution"
+                    disabled={
+                      !!playing ||
+                      (!isObserver && !isPlayer) ||
+                      (!!isObserver && players.length >= map.max_players)
+                    }
+                    onClick={() => act('observe')}
+                  >
                     {isObserver ? 'Играть' : 'Наблюдать'}
                   </Button>
-                  <Button color="bad" onClick={() => act('leave_game')}>
+                  <Button
+                    color="bad"
+                    disabled={!isObserver && (!isPlayer || !!playing)}
+                    onClick={() => act('leave_game')}
+                  >
                     Покинуть лобби
                   </Button>
                   <Button
                     color="good"
-                    disabled={!allReady}
+                    disabled={!fullAccess || !allReady}
                     onClick={() => act('start_game')}
                   >
                     Начать игру
@@ -139,15 +156,16 @@ const PlayerColumn = (props) => {
     loadouts = [],
     observers = [],
     players = [],
+    playing,
     self,
   } = data;
 
   const allReady = players.every((player) => player.ready);
 
-  const fullAccess = !!host || !!admin;
+  const fullAccess = !playing && (!!host || !!admin);
 
   return (
-    <Section fill scrollable={players.length > 30}>
+    <Section fill scrollable>
       <Table>
         <Table.Row header>
           <Table.Cell collapsing />
@@ -213,7 +231,7 @@ const PlayerColumn = (props) => {
                   <Dropdown
                     width={10}
                     selected={player.loadout}
-                    disabled={!host && !isSelf}
+                    disabled={!!playing}
                     options={loadouts}
                     onSelected={(value) =>
                       act('change_loadout', {
@@ -228,7 +246,7 @@ const PlayerColumn = (props) => {
               <Table.Cell align="center" verticalAlign="middle">
                 {isSelf ? (
                   <Button.Checkbox
-                    disabled={!isSelf}
+                    disabled={!!playing}
                     checked={player.ready}
                     onClick={() => act('ready')}
                   />
@@ -291,7 +309,7 @@ const PlayerColumn = (props) => {
 
 const HostControls = (props) => {
   const { act, data } = useBackend<Data>();
-  const { active_mods = [], admin, host, loadoutdesc, playing } = data;
+  const { active_mods, admin, host, loadoutdesc, playing, loading } = data;
 
   const fullAccess = !!host || !!admin;
 
@@ -302,7 +320,7 @@ const HostControls = (props) => {
       <Box textAlign="center" color="average">
         {active_mods}
       </Box>
-      {fullAccess && (
+      {fullAccess && !playing && (
         <>
           <Divider />
           <Button textAlign="center" fluid onClick={() => act('open_mod_menu')}>
@@ -320,7 +338,7 @@ const HostControls = (props) => {
         <>
           <Divider />
           <Box textAlign="center">
-            Игра уже запущена или в процессе запуска.
+            {loading ? 'Арена загружается…' : 'Игра идёт.'}
           </Box>
         </>
       )}
@@ -360,15 +378,15 @@ const ModSelector = (props) => {
 
 const MapInfo = (props) => {
   const { act, data } = useBackend<Data>();
-  const { host, maps = [], map, players } = data;
+  const { host, admin, playing, maps = [], map, players } = data;
 
-  if (!host && !map?.name) {
+  if (!map?.name) {
     return <NoticeBox align="center">Карта не выбрана</NoticeBox>;
   }
 
   return (
     <>
-      {!host ? (
+      {playing || (!host && !admin) ? (
         <NoticeBox danger>{map.name}</NoticeBox>
       ) : (
         <>

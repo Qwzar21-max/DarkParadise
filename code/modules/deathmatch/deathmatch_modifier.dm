@@ -24,7 +24,7 @@
 		return FALSE
 	var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
 	for(var/modpath in lobby.modifiers)
-		if(src in our_target[modpath].blacklisted_modifiers)
+		if(type in our_target[modpath].blacklisted_modifiers)
 			return FALSE
 	return TRUE
 
@@ -88,20 +88,16 @@
 				static_pool -= modpath
 	var/list/modifiers_pool = static_pool.Copy()
 	var/list/our_modifiers = GLOB.deathmatch_game.modifiers
-	for(var/modpath in modifiers_pool)
-		var/datum/deathmatch_modifier/modifier = our_modifiers[modpath]
-		if(!modifier.selectable(lobby))
-			modifiers_pool -= modpath
 
-	///Pick global modifiers at random.
-	for(var/iteration in 1 to rand(3, 5))
+	// Recheck compatibility after each pick, including asymmetric blacklists.
+	var/remaining = rand(3, 5)
+	while(remaining && length(modifiers_pool))
 		var/datum/deathmatch_modifier/modifier = our_modifiers[pick_n_take(modifiers_pool)]
-		modifier.on_select(lobby)
+		if(!modifier.selectable(lobby))
+			continue
+		lobby.select_modifier(modifier)
 		modifier.on_start_game(lobby)
-		lobby.modifiers += modifier.type
-		modifiers_pool -= modifier.blacklisted_modifiers
-		if(!length(modifiers_pool))
-			return
+		remaining--
 
 /datum/deathmatch_modifier/health
 	name = "Удвоенное здоровье"
@@ -165,10 +161,7 @@
 
 /datum/deathmatch_modifier/no_gravity/on_start_game(datum/deathmatch_lobby/lobby)
 	for(var/turf/turf as anything in lobby.location.reserved_turfs)
-		INVOKE_ASYNC(turf, PROC_REF(make_less_gravity))
-
-/datum/deathmatch_modifier/no_gravity/proc/make_less_gravity(turf/our_turf)
-	our_turf.AddElement(/datum/element/forced_gravity, 0)
+		turf.AddElement(/datum/element/forced_gravity, 0)
 
 /datum/deathmatch_modifier/no_gravity/on_end_game(datum/deathmatch_lobby/lobby)
 	for(var/turf/turf as anything in lobby.location.reserved_turfs)
@@ -247,13 +240,13 @@
 	. = ..()
 	if(!.)
 		return
-	return lobby.map.allowed_loadouts
+	return !!length(lobby.map.allowed_loadouts)
 
 /datum/deathmatch_modifier/any_loadout/on_select(datum/deathmatch_lobby/lobby)
 	lobby.loadouts = GLOB.deathmatch_game.loadouts
 
 /datum/deathmatch_modifier/any_loadout/unselect(datum/deathmatch_lobby/lobby)
-	lobby.loadouts = lobby.map.allowed_loadouts
+	lobby.loadouts = lobby.map.allowed_loadouts || GLOB.deathmatch_game.loadouts
 
 /datum/deathmatch_modifier/any_loadout/on_map_changed(datum/deathmatch_lobby/lobby)
 	if(lobby.loadouts == GLOB.deathmatch_game.loadouts) //This arena already allows any loadout for some reason.
@@ -274,8 +267,6 @@
 		/datum/deathmatch_modifier/special_loadouts/wizards,
 	)
 	loadout_mod = TRUE
-	/// List of all correct loadouts
-	var/list/choosen_loadouts = list()
 	/// Special loadout type, that we choose
 	var/checking_type = LOADOUT_ASSISTANT
 	/// Special Loadout type, that we don't wanna see
@@ -295,24 +286,22 @@
 	checking_type = LOADOUT_NONE
 	checking_blacklist = LOADOUT_UNFUNNY
 
-// Probably i can make it better, but i don't know how
 /datum/deathmatch_modifier/special_loadouts/on_select(datum/deathmatch_lobby/lobby)
-	choosen_loadouts.Cut() //sanity_check
+	var/list/chosen_loadouts = list()
 	for(var/datum/outfit/deathmatch_loadout/our_loadout as anything in GLOB.deathmatch_game.loadouts)
-		if(our_loadout.loadout_type & checking_blacklist)
+		if(our_loadout::loadout_type & checking_blacklist)
 			continue
 
-		if((our_loadout.loadout_type & checking_type) || !checking_type)
-			choosen_loadouts += our_loadout
+		if((our_loadout::loadout_type & checking_type) || !checking_type)
+			chosen_loadouts += our_loadout
 
-	if(isemptylist(choosen_loadouts))
+	if(isemptylist(chosen_loadouts))
 		return
 
-	lobby.loadouts = choosen_loadouts
+	lobby.loadouts = chosen_loadouts
 
 /datum/deathmatch_modifier/special_loadouts/unselect(datum/deathmatch_lobby/lobby)
-	lobby.loadouts = lobby.map.allowed_loadouts
-	choosen_loadouts.Cut()
+	lobby.loadouts = lobby.map.allowed_loadouts || GLOB.deathmatch_game.loadouts
 
 /datum/deathmatch_modifier/special_loadouts/on_map_changed(datum/deathmatch_lobby/lobby)
 	lobby.unselect_modifier(src) //for the better

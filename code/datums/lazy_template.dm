@@ -32,7 +32,7 @@
  * Does the grunt work of loading the template.
  */
 /datum/lazy_template/proc/lazy_load()
-	RETURN_TYPE(/turf)
+	RETURN_TYPE(/datum/turf_reservation)
 	// This is a static assosciative list that is used to ensure maps that have variations are correctly varied when spawned
 	// I want to make it to where you can make a range and it'll randomly pick'n'take from the available versions at random
 	// But that can be done later when I have the time
@@ -57,10 +57,12 @@
 
 	var/width = bounds[MAP_MAXX] - bounds[MAP_MINX] + 1
 	var/height = bounds[MAP_MAXY] - bounds[MAP_MINY] + 1
+	// Measured z coordinates start at world.maxz + 1, not at 1.
+	var/num_z_levels = bounds[MAP_MAXZ] - bounds[MAP_MINZ] + 1
 	var/datum/turf_reservation/reservation = SSmapping.request_turf_block_reservation(
 		width,
 		height,
-		bounds[MAP_MAXZ],
+		num_z_levels,
 		noisy = FALSE,
 	)
 	if(!reservation)
@@ -74,17 +76,25 @@
 	var/list/obj/structure/cable/loaded_cables = list()
 	var/list/obj/machinery/atmospherics/loaded_atmospherics = list()
 
-	var/num_z_levels = bounds[MAP_MAXZ] - bounds[MAP_MINZ] + 1
 	for(var/z_idx = 1 to num_z_levels)
 		var/turf/bottom_left = reservation.bottom_left_turfs[z_idx]
 		var/turf/top_right = reservation.top_right_turfs[z_idx]
-		set_zlevel_freeze(bottom_left.z, TRUE)
-		GLOB.maploader.load_map(
+		var/datum/milla_safe/freeze_z_level/freeze = new
+		freeze.invoke_async(bottom_left.z)
+		UNTIL(freeze.done)
+		var/list/loaded = GLOB.maploader.load_map(
 			file(load_path),
 			bottom_left.x,
 			bottom_left.y,
 			bottom_left.z,
 		)
+		// Loading can yield across an asynchronous atmos tick.
+		var/datum/milla_safe/freeze_z_level/unfreeze = new
+		unfreeze.invoke_async(bottom_left.z, FALSE)
+		UNTIL(unfreeze.done)
+		if(!loaded)
+			qdel(reservation)
+			return null
 		for(var/turf/turf as anything in block(bottom_left, top_right))
 			loaded_turfs += turf
 			loaded_areas |= get_area(turf)
@@ -96,7 +106,6 @@
 				else if(istype(thing, /obj/machinery/atmospherics))
 					loaded_atmospherics += thing
 				loaded_atom_movables |= thing
-		set_zlevel_freeze(bottom_left.z, FALSE)
 
 	SSatoms.InitializeAtoms(loaded_areas + loaded_atom_movables + loaded_turfs, FALSE)
 	SSlighting.setup_static_lighting_if_needed(loaded_turfs)

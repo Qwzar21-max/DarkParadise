@@ -96,8 +96,8 @@ GLOBAL_LIST_INIT(potentialRandomZlevels, generateMapList(filename = "config/away
 	var/done = FALSE
 
 // Ensures that atmos is frozen before loading
-/datum/milla_safe/freeze_z_level/on_run(z)
-	log_debug("Freezing atmos.")
-	set_zlevel_freeze(z, TRUE)
+/datum/milla_safe/freeze_z_level/on_run(z, frozen = TRUE)
+	log_debug(frozen ? "Freezing atmos." : "Unfreezing atmos.")
+	set_zlevel_freeze(z, frozen)
 	done = TRUE
 

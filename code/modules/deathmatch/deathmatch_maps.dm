@@ -12,8 +12,18 @@
 	var/automatic_gameend_time = 8 MINUTES
 	/// List of allowed loadouts for this map
 	var/list/allowed_loadouts = list(/datum/outfit/deathmatch_loadout/naked)
-	/// whether we are currently being loaded by a lobby
-	var/template_in_use = FALSE
+
+/// SSmapping empties the block on release, except for landmarks.
+/datum/lazy_template/deathmatch/proc/release_arena(datum/turf_reservation/arena)
+	if(!arena)
+		return
+	reservations -= arena
+	if(QDELETED(arena))
+		return
+	for(var/turf/tile as anything in arena.reserved_turfs)
+		for(var/obj/effect/landmark/deathmatch_player_spawn/point in tile)
+			qdel(point)
+	qdel(arena)
 
 /datum/lazy_template/deathmatch/ragecage
 	name = "Клетка"

@@ -18,7 +18,7 @@ type Lobby = {
   players: number;
   max_players: number;
   map: string;
-  playing: BooleanLike;
+  playing: number;
 };
 
 type Data = {
@@ -30,7 +30,7 @@ type Data = {
 
 export const DeathmatchPanel = (props) => {
   const { act, data } = useBackend<Data>();
-  const { hosting } = data;
+  const { hosting, playing } = data;
 
   return (
     <Window title="Deathmatch Lobbies" width={360} height={400}>
@@ -47,7 +47,7 @@ export const DeathmatchPanel = (props) => {
           </Stack.Item>
           <Stack.Item>
             <Button
-              disabled={!!hosting}
+              disabled={!!hosting || !!playing}
               fluid
               textAlign="center"
               color="good"
@@ -148,7 +148,7 @@ const LobbyDisplay = (props) => {
             color="good"
             onClick={() => act('spectate', { id: lobby.name })}
           >
-            Spectate
+            Наблюдать
           </Button>
         )}
       </Table.Cell>

@@ -14,8 +14,8 @@
 	var/datum/turf_reservation/location
 	/// Whether the lobby is currently playing
 	var/playing = DEATHMATCH_NOT_PLAYING
-	/// Number of total ready players
-	var/ready_count
+	/// Set once arena effects need cleanup, including an aborted start.
+	var/modifiers_started = FALSE
 	/// List of loadouts, either gotten from the deathmatch controller or the map
 	var/list/loadouts
 	/// Current map player spawn locations, cleared after spawning
@@ -24,7 +24,7 @@
 	var/list/modifiers = list()
 	/// Is the modifiers modal menu open (for the host)
 	var/mod_menu_open = FALSE
-	/// artificial time padding when we start loading to give lighting a breather (admin starts will set this to 0)
+	/// artificial time padding when we start loading to give lighting a breather
 	var/start_time = 8 SECONDS
 
 /datum/deathmatch_lobby/New(mob/player)
@@ -39,87 +39,109 @@
 		loadouts = map.allowed_loadouts
 	else
 		loadouts = GLOB.deathmatch_game.loadouts
-	add_player(player, loadouts[1], TRUE)
-	ui_interact(player)
+	add_player(player, loadouts[1])
+	addtimer(CALLBACK(src, PROC_REF(check_members)), 5 SECONDS, TIMER_LOOP | TIMER_DELETE_ME)
 	addtimer(CALLBACK(src, PROC_REF(lobby_afk_probably)), 5 MINUTES) // being generous here
 
 /datum/deathmatch_lobby/Destroy(force, ...)
-	. = ..()
-	for(var/key in players + observers)
-		var/datum/tgui/ui = SStgui.get_open_ui(get_mob_by_ckey(key), src)
-		if(ui)
-			ui.close()
-		remove_ckey_from_play(key)
-	if(playing && !isnull(location))
-		clear_reservation()
-	players = null
-	observers = null
-	map?.template_in_use = FALSE //just incase
+	SStgui.close_uis(src)
+	for(var/key in players)
+		var/mob/living/fighter = players[key][MOB_KEY]
+		if(!istype(fighter) || QDELETED(fighter))
+			continue
+		unregister_player_signals(fighter)
+		fighter.ghostize()
+		qdel(fighter)
+	clear_reservation()
+	players.Cut()
+	observers.Cut()
 	map = null
-	location = null
 	loadouts = null
-	modifiers = null
+	modifiers.Cut()
+	return ..()
 
-/datum/deathmatch_lobby/proc/start_game()
-	if(playing)
+/// The UI may be closed. Keep membership current independently of UI refreshes.
+/datum/deathmatch_lobby/proc/check_members()
+	if(QDELETED(src))
 		return
-	if(map.template_in_use)
-		to_chat(get_mob_by_ckey(host), span_warning("This map is currently loading for another lobby. Please wait until that other map finishes loading. It would be a disaster if these two mixed up."))
-		return
+	for(var/key in players + observers)
+		var/list/info = players[key] || observers[key]
+		var/mob/member = info[MOB_KEY]
+		if(isliving(member))
+			continue // Active fighters have a reconnect grace period.
+		if(!isobserver(member) || !member.client || member.ckey != key)
+			leave(key)
+			if(QDELETED(src))
+				return
+
+/datum/deathmatch_lobby/proc/all_ready()
+	if(length(players) < map.min_players)
+		return FALSE
+	for(var/key in players)
+		if(!players[key]["ready"])
+			return FALSE
+	return TRUE
+
+/datum/deathmatch_lobby/proc/start_game(force_start = FALSE)
+	if(playing || QDELETED(src))
+		return FALSE
+	check_members()
+	if(QDELETED(src) || !length(players) || (!force_start && !all_ready()))
+		return FALSE
 	playing = DEATHMATCH_PRE_PLAYING
-
-	map.template_in_use = TRUE
-	RegisterSignal(map, COMSIG_LAZY_TEMPLATE_LOADED, PROC_REF(find_spawns_and_start_delay))
-	location = map.lazy_load()
-	if(!location)
-		to_chat(get_mob_by_ckey(host), span_warning("Couldn't reserve/load a map location (all locations used?), try again later, or contact a coder."))
-		playing = FALSE
-		map.template_in_use = FALSE
-		UnregisterSignal(map, COMSIG_LAZY_TEMPLATE_LOADED)
+	mod_menu_open = FALSE
+	// Serialize with other lazy loads, but always reserve a separate arena for this match.
+	var/datum/lazy_template/deathmatch/loading_map = map
+	var/datum/turf_reservation/arena = SSmapping.lazy_load_template(loading_map.key, force = TRUE)
+	if(QDELETED(src))
+		loading_map.release_arena(arena)
 		return FALSE
+	if(QDELETED(arena))
+		announce(span_warning("Не удалось загрузить арену. Попробуйте другую карту."))
+		playing = DEATHMATCH_NOT_PLAYING
+		return FALSE
+	location = arena
+	RegisterSignal(location, COMSIG_QDELETING, PROC_REF(on_arena_deleted))
+	for(var/turf/tile as anything in location.reserved_turfs)
+		for(var/obj/effect/landmark/deathmatch_player_spawn/point in tile)
+			player_spawns += point
+	addtimer(CALLBACK(src, PROC_REF(start_game_after_delay), force_start), force_start ? 0 : start_time)
+	return TRUE
 
-/datum/deathmatch_lobby/proc/find_spawns_and_start_delay(datum/lazy_template/source, list/atoms)
-	SIGNAL_HANDLER
-	for(var/thing in atoms)
-		if(istype(thing, /obj/effect/landmark/deathmatch_player_spawn))
-			player_spawns += thing
-
-	UnregisterSignal(source, COMSIG_LAZY_TEMPLATE_LOADED)
-	map.template_in_use = FALSE
-	addtimer(CALLBACK(src, PROC_REF(start_game_after_delay)), start_time)
-
-/datum/deathmatch_lobby/proc/start_game_after_delay()
-	if(!length(player_spawns) || length(player_spawns) < length(players))
-		stack_trace("Failed to get spawns when loading deathmatch map [map.name] for lobby [host].")
+/datum/deathmatch_lobby/proc/start_game_after_delay(force_start = FALSE)
+	if(playing != DEATHMATCH_PRE_PLAYING || QDELETED(location))
+		return FALSE
+	check_members()
+	if(QDELETED(src))
+		return FALSE
+	if(!length(players) || (!force_start && !all_ready()) || length(player_spawns) < length(players))
+		announce(span_warning("Недостаточно игроков или точек появления. Запуск отменён."))
 		clear_reservation()
-		playing = FALSE
+		playing = DEATHMATCH_NOT_PLAYING
 		return FALSE
 
+	modifiers_started = TRUE
 	var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
-	for(var/modpath in modifiers)
+	for(var/modpath in modifiers.Copy())
 		our_target[modpath].on_start_game(src)
 
-	for(var/key, value in players)
-		var/mob/dead/observer/observer = value[MOB_KEY]
-		if(isnull(observer) || !observer.client)
-			log_game("Removed player [key] from deathmatch lobby [host], as they couldn't be found.")
-			remove_ckey_from_play(key)
-			continue
+	for(var/key in players.Copy())
+		var/obj/effect/landmark/deathmatch_player_spawn/point = pick_n_take(player_spawns)
+		spawn_observer_as_player(key, get_turf(point))
+		qdel(point)
+		if(QDELETED(src))
+			return FALSE
 
-		// pick spawn and remove it.
-		var/picked_spawn = pick_n_take(player_spawns)
-		spawn_observer_as_player(key, get_turf(picked_spawn))
-		qdel(picked_spawn)
-
-	// Remove rest of spawns.
 	QDEL_LIST(player_spawns)
-
-	for(var/observer_key, value in observers)
-		var/mob/observer = value[MOB_KEY]
-		if(observer)
+	for(var/observer_key in observers)
+		var/mob/dead/observer/observer = observers[observer_key][MOB_KEY]
+		if(observer?.client)
 			observer.forceMove(pick(location.reserved_turfs))
 
 	playing = DEATHMATCH_PLAYING
+	if(!length(players) || (!force_start && length(players) < map.min_players))
+		end_game()
+		return FALSE
 	addtimer(CALLBACK(src, PROC_REF(game_took_too_long)), initial(map.automatic_gameend_time))
 	log_game("Deathmatch game [host] started.")
 	announce(span_reallybig("В бой!"))
@@ -127,13 +149,13 @@
 		var/list/modifier_names = list()
 		for(var/datum/deathmatch_modifier/modifier as anything in modifiers)
 			modifier_names += uppertext(initial(modifier.name))
-		announce(span_green("THIS MATCH MODIFIERS: [english_list(modifier_names, and_text = " ,")]."))
+		announce(span_green("Модификаторы матча: [russian_list(modifier_names)]."))
 	return TRUE
 
 /datum/deathmatch_lobby/proc/spawn_observer_as_player(ckey, loc)
 	var/list/players_info = players[ckey]
-	var/mob/dead/observer/observer = players_info[MOB_KEY]
-	if(isnull(observer) || !observer.client)
+	var/mob/dead/observer/observer = players_info?[MOB_KEY]
+	if(!loc || !isobserver(observer) || !observer.client || observer.ckey != ckey)
 		remove_ckey_from_play(ckey)
 		return
 
@@ -146,15 +168,17 @@
 	observer.client?.prefs.copy_to(new_player)
 	new_player.UpdateAppearance()
 	new_player.add_traits(list(TRAIT_TEMPORARY_BODY), INNATE_TRAIT)
-	if(observer.mind)
-		new_player.AddComponent( \
-			/datum/component/temporary_body, \
-			old_mind = observer.mind, \
-			old_body = observer.mind.current, \
-		)
-	new_player.equipOutfit(loadout) // Loadout
-	new_player.possess_by_player(ckey)
+	new_player.mind_initialize()
+	new_player.mind.offstation_role = TRUE
+	new_player.equipOutfit(loadout)
+	if(QDELETED(src) || !observer.client || observer.ckey != ckey)
+		qdel(new_player)
+		if(!QDELETED(src))
+			remove_ckey_from_play(ckey)
+		return
+	new_player.AddComponent(/datum/component/temporary_body, observer.mind, observer.mind?.current, original_ghost = observer)
 	players_info[MOB_KEY] = new_player
+	new_player.possess_by_player(ckey)
 
 	var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
 	for(var/datum/deathmatch_modifier/modifier as anything in modifiers)
@@ -166,193 +190,198 @@
 	// register death handling.
 	register_player_signals(new_player)
 
-/datum/deathmatch_lobby/proc/register_player_signals(new_player)
-	RegisterSignals(new_player, list(COMSIG_LIVING_DEATH, COMSIG_QDELETING, COMSIG_MOB_GHOSTIZE), PROC_REF(player_died))
-	RegisterSignal(new_player, COMSIG_LIVING_ON_WABBAJACKED, PROC_REF(player_wabbajacked))
-	RegisterSignal(new_player, COMSIG_MOVABLE_Z_CHANGED, PROC_REF(prevent_escaping))
+/datum/deathmatch_lobby/proc/register_player_signals(mob/living/fighter)
+	RegisterSignals(fighter, list(COMSIG_LIVING_DEATH, COMSIG_QDELETING), PROC_REF(player_died))
+	RegisterSignal(fighter, COMSIG_MOB_GHOSTIZE, PROC_REF(player_ghosted))
+	RegisterSignal(fighter, COMSIG_LIVING_ON_WABBAJACKED, PROC_REF(player_wabbajacked))
+	RegisterSignals(fighter, list(COMSIG_MOVABLE_Z_CHANGED, COMSIG_MOVABLE_MOVED), PROC_REF(prevent_escaping))
+	RegisterSignal(fighter, COMSIG_MOB_LOGOUT, PROC_REF(player_disconnected))
 
-/datum/deathmatch_lobby/proc/unregister_player_signals(new_player)
-	UnregisterSignal(new_player, list(COMSIG_LIVING_DEATH, COMSIG_QDELETING, COMSIG_MOB_GHOSTIZE, COMSIG_LIVING_ON_WABBAJACKED, COMSIG_MOVABLE_Z_CHANGED))
+/datum/deathmatch_lobby/proc/unregister_player_signals(mob/living/fighter)
+	UnregisterSignal(fighter, list(COMSIG_LIVING_DEATH, COMSIG_QDELETING, COMSIG_MOB_GHOSTIZE, COMSIG_LIVING_ON_WABBAJACKED, COMSIG_MOVABLE_Z_CHANGED, COMSIG_MOVABLE_MOVED, COMSIG_MOB_LOGOUT))
+
+/datum/deathmatch_lobby/proc/player_disconnected(mob/living/fighter)
+	SIGNAL_HANDLER
+	addtimer(CALLBACK(src, PROC_REF(check_disconnect), fighter), 30 SECONDS, TIMER_UNIQUE | TIMER_OVERRIDE)
+
+/datum/deathmatch_lobby/proc/check_disconnect(mob/living/fighter)
+	if(!QDELETED(fighter) && !fighter.client && find_fighter(fighter))
+		qdel(fighter)
 
 /datum/deathmatch_lobby/proc/game_took_too_long()
-	if(!location || QDELING(src))
+	if(playing != DEATHMATCH_PLAYING || QDELETED(src))
 		return
-	announce(span_reallybig("The players have took too long! Game ending!"))
+	announce(span_reallybig("Время вышло!"))
 	end_game()
 
 /datum/deathmatch_lobby/proc/lobby_afk_probably()
-	if(QDELING(src) || playing)
+	if(QDELETED(src) || playing)
 		return
-	announce(span_warning("Lobby ([host]) was closed due to not starting after 5 minutes, being potentially AFK. Please be faster next time."))
+	announce(span_warning("Лобби закрыто, поскольку игра не началась за 5 минут."))
 	GLOB.deathmatch_game.remove_lobby(host)
 
 /datum/deathmatch_lobby/proc/end_game()
-	if(!location)
-		CRASH("Reservation of deathmatch game [host] deleted during game.")
-	var/mob/winner
-	if(length(players))
-		var/list/winner_info = players[pick(players)]
-		if(!isnull(winner_info[MOB_KEY]))
-			winner = winner_info[MOB_KEY] //only one should remain anyway but incase of a draw
-
-	announce(span_reallybig("Игра окончена.<br>Победитель: [winner ? winner.real_name : "никто"]."))
-
-	for(var/ckey, value in players)
-		var/mob/loser = value[MOB_KEY]
-		unregister_player_signals(loser)
-		value[MOB_KEY] = null
-		loser.ghostize()
-		qdel(loser)
-	var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
-	for(var/datum/deathmatch_modifier/modifier in modifiers)
-		our_target[modifier].on_end_game(src)
-
-	clear_reservation()
-	GLOB.deathmatch_game.remove_lobby(host)
+	if(playing != DEATHMATCH_PLAYING || QDELETED(src))
+		return
+	var/mob/living/winner
+	if(length(players) == 1)
+		winner = players[players[1]][MOB_KEY]
+	announce(span_reallybig("Игра окончена.<br>[winner ? "Победитель: [winner.real_name]." : "Ничья."]"))
 	log_game("Deathmatch game [host] ended.")
+	GLOB.deathmatch_game.remove_lobby(host)
+
+/// After ghosting or polymorph the old body may have neither a key nor a mind.
+/datum/deathmatch_lobby/proc/find_fighter(mob/living/fighter)
+	for(var/key in players)
+		if(players[key][MOB_KEY] == fighter)
+			return key
 
 /datum/deathmatch_lobby/proc/player_wabbajacked(mob/living/player, mob/living/new_mob)
 	SIGNAL_HANDLER
+	var/key = find_fighter(player)
+	if(!key || QDELETED(new_mob))
+		return
 	unregister_player_signals(player)
-	players[player.ckey][MOB_KEY] = new_mob
+	new_mob.TakeComponent(player.GetComponent(/datum/component/temporary_body))
+	ADD_TRAIT(new_mob, TRAIT_TEMPORARY_BODY, INNATE_TRAIT)
+	players[key][MOB_KEY] = new_mob
 	register_player_signals(new_mob)
 
-/datum/deathmatch_lobby/proc/player_died(mob/living/player, gibbed)
+/datum/deathmatch_lobby/proc/player_ghosted(mob/living/player, mob/dead/observer/ghost)
 	SIGNAL_HANDLER
-	if(isnull(player) || QDELING(src) || HAS_TRAIT_FROM(player, TRAIT_NO_TRANSFORM, MAGIC_TRAIT)) //this trait check fixes polymorphing
+	eliminate(player, ghost)
+	if(!QDELETED(player) && !isdead(player))
+		QDEL_IN(player, 0)
+
+/datum/deathmatch_lobby/proc/player_died(mob/living/player)
+	SIGNAL_HANDLER
+	eliminate(player)
+
+/datum/deathmatch_lobby/proc/eliminate(mob/living/player, mob/dead/observer/ghost)
+	if(QDELETED(src))
 		return
-
-	var/ckey = player.ckey ? player.ckey : player.mind?.key
-	if(!islist(players[ckey])) // potentially the player info could hold a reference to this mob so we can figure the ckey out without worrying about ghosting and suicides n such
-		for(var/potential_ckey, value in players)
-			var/list/player_info = value
-			if(player_info[MOB_KEY] && player_info[MOB_KEY] == player)
-				ckey = potential_ckey
-				break
-
-	if(!islist(players[ckey])) // if we STILL didnt find a good ckey
+	var/key = find_fighter(player)
+	if(!key)
 		return
-
-	players -= ckey
-
-	var/mob/dead/observer/ghost = !player.client ? player.get_ghost() : player.ghostize() //this doesnt work on those who used the ghost verb
-	if(!isnull(ghost))
-		add_observer(ghost, (host == ckey))
-
-	announce(span_reallybig("[player.real_name] HAS DIED.<br>[players.len] REMAIN."))
-
-	if(!gibbed && !QDELING(player) && !isdead(player))
-		if(!HAS_TRAIT(src, TRAIT_DEATHMATCH_EXPLOSIVE_IMPLANTS))
-			unregister_player_signals(player)
-			player.dust(TRUE, TRUE, TRUE)
-	if(players.len <= 1)
-		end_game()
+	// Death, ghostize and deletion can all occur on the same call stack.
+	unregister_player_signals(player)
+	players -= key
+	if(!ghost)
+		ghost = player.ghostize()
+	if(ghost?.client && ghost.ckey == key)
+		add_observer(ghost)
+	else if(host == key && length(players))
+		GLOB.deathmatch_game.passoff_lobby(host, players[1])
+	announce(span_reallybig("[player.real_name] выбывает. Осталось игроков: [length(players)]."))
+	if(length(players) <= 1 && playing == DEATHMATCH_PLAYING)
+		// Let simultaneous deaths and the rest of the death signal finish first.
+		addtimer(CALLBACK(src, PROC_REF(end_game)), 0, TIMER_UNIQUE)
 
 /datum/deathmatch_lobby/proc/prevent_escaping(mob/living/player)
 	SIGNAL_HANDLER
-	qdel(player)
+	if(SSmapping.used_turfs[get_turf(player)] != location)
+		qdel(player)
 
-/datum/deathmatch_lobby/proc/add_observer(mob/mob, host = FALSE)
-	if(players[mob.ckey])
-		CRASH("Tried to add [mob.ckey] as an observer while being a player.")
-	observers[mob.ckey] = list("mob" = mob, "host" = host)
+/datum/deathmatch_lobby/proc/add_observer(mob/dead/observer/ghost)
+	observers[ghost.ckey] = list(MOB_KEY = ghost)
 
-/datum/deathmatch_lobby/proc/add_player(mob/mob, loadout, host = FALSE)
-	if(observers[mob.ckey])
-		CRASH("Tried to add [mob.ckey] as a player while being an observer.")
-	players[mob.ckey] = list("mob" = mob, "host" = host, "ready" = FALSE, "loadout" = loadout)
+/datum/deathmatch_lobby/proc/add_player(mob/dead/observer/ghost, loadout)
+	players[ghost.ckey] = list(MOB_KEY = ghost, "ready" = FALSE, LOADOUT_KEY = loadout)
 
 /datum/deathmatch_lobby/proc/remove_ckey_from_play(ckey)
-	var/is_likely_player = (ckey in players)
-	var/list/main_list = is_likely_player ? players : observers
-	var/list/info = main_list[ckey]
-	if(is_likely_player && islist(info))
-		ready_count -= info["ready"]
-	main_list -= ckey
+	players -= ckey
+	observers -= ckey
 
 /datum/deathmatch_lobby/proc/announce(message)
 	for(var/key in players + observers)
-		var/mob/player = get_mob_by_ckey(key)
-		if(!player.client)
-			remove_ckey_from_play(key)
-			continue
-		to_chat(player.client, message)
+		var/list/info = players[key] || observers[key]
+		var/mob/member = info[MOB_KEY]
+		if(member?.client && member.ckey == key)
+			to_chat(member, message)
 
 /datum/deathmatch_lobby/proc/leave(ckey)
+	remove_ckey_from_play(ckey)
 	if(host != ckey)
-		remove_ckey_from_play(ckey)
 		return
-
-	//if host leaves, we pass lobby
-	var/total_count = length(players) + length(observers)
-	if(total_count <= 1) // <= just in case.
+	var/list/remaining = players + observers
+	if(!length(remaining))
 		GLOB.deathmatch_game.remove_lobby(host)
 		return
+	GLOB.deathmatch_game.passoff_lobby(host, remaining[1])
 
-	if(players[ckey] && length(players) <= 1)
-		for(var/key, value in observers)
-			if(host == key)
-				continue
-			host = key
-			value["host"] = TRUE
-			break
-	else
-		for(var/key, value in players)
-			if(host == key)
-				continue
-			host = key
-			value["host"] = TRUE
-			break
-	GLOB.deathmatch_game.passoff_lobby(ckey, host)
-
-	remove_ckey_from_play(ckey)
-
-/datum/deathmatch_lobby/proc/join(mob/player)
-	if(playing || !player)
-		return
-	if(!(player.ckey in (players + observers)))
-		if(players.len >= map.max_players)
+/datum/deathmatch_lobby/proc/join(mob/dead/observer/player, spectate = FALSE)
+	if(QDELETED(src) || !istype(player) || !player.client)
+		return FALSE
+	var/datum/deathmatch_lobby/current = GLOB.deathmatch_game.find_lobby_by_user(player.ckey)
+	if(current && current != src)
+		to_chat(player, span_warning("Сначала покиньте текущее лобби."))
+		return FALSE
+	if(!current)
+		if(playing || spectate || length(players) >= map.max_players)
 			add_observer(player)
 		else
 			add_player(player, loadouts[1])
+		log_game("[player.ckey] joined deathmatch lobby [host].")
+	if(playing == DEATHMATCH_PLAYING && observers[player.ckey] && length(location?.reserved_turfs))
+		player.forceMove(pick(location.reserved_turfs))
 	ui_interact(player)
+	return TRUE
 
-/datum/deathmatch_lobby/proc/spectate(mob/player)
-	if(!playing || !location || !player)
-		return
-	if(!observers[player.ckey])
-		add_observer(player)
-	player.forceMove(pick(location.reserved_turfs))
+/datum/deathmatch_lobby/proc/toggle_observer(key)
+	var/list/info = players[key] || observers[key]
+	var/mob/dead/observer/ghost = info?[MOB_KEY]
+	if(!istype(ghost) || ghost.ckey != key || !ghost.client)
+		return FALSE
+	if(players[key])
+		players -= key
+		add_observer(ghost)
+	else if(length(players) < map.max_players)
+		observers -= key
+		add_player(ghost, loadouts[1])
+	else
+		return FALSE
+	return TRUE
 
 /datum/deathmatch_lobby/proc/change_map(new_map)
-	if(!new_map || !GLOB.deathmatch_game.maps[new_map])
-		return
+	if(playing || !istext(new_map) || !GLOB.deathmatch_game.maps[new_map])
+		return FALSE
 	map = GLOB.deathmatch_game.maps[new_map]
-	var/max_players = map.max_players
-	for(var/possible_unlucky_loser, value in players)
-		max_players--
-		if(max_players < 0)
-			var/loser_mob = value[MOB_KEY]
-			remove_ckey_from_play(possible_unlucky_loser)
-			add_observer(loser_mob)
-
-	loadouts = map.allowed_loadouts ? map.allowed_loadouts : GLOB.deathmatch_game.loadouts
-	for(var/player_key, value in players)
-		if(value[LOADOUT_KEY] in loadouts)
-			continue
-		value[LOADOUT_KEY] = loadouts[1]
-
+	while(length(players) > map.max_players)
+		var/key = players[length(players)]
+		var/mob/dead/observer/ghost = players[key][MOB_KEY]
+		players -= key
+		if(ghost?.client && ghost.ckey == key)
+			add_observer(ghost)
+	loadouts = map.allowed_loadouts || GLOB.deathmatch_game.loadouts
 	var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
-	for(var/deathmatch_mod in modifiers)
+	for(var/deathmatch_mod in modifiers.Copy())
 		our_target[deathmatch_mod].on_map_changed(src)
+	reset_ready()
+	return TRUE
+
+/datum/deathmatch_lobby/proc/reset_ready()
+	for(var/key in players)
+		var/list/info = players[key]
+		info["ready"] = FALSE
+		if(!(info[LOADOUT_KEY] in loadouts))
+			info[LOADOUT_KEY] = loadouts[1]
+
+/datum/deathmatch_lobby/proc/on_arena_deleted()
+	SIGNAL_HANDLER
+	GLOB.deathmatch_game.remove_lobby(host)
 
 /datum/deathmatch_lobby/proc/clear_reservation()
-	if(isnull(location) || isnull(map))
+	if(!location)
 		return
-	for(var/turf/victimized_turf as anything in location.reserved_turfs) //remove this once clearing turf reservations is actually reliable
-		victimized_turf.empty()
-	map.reservations -= location
-	qdel(location)
+	UnregisterSignal(location, COMSIG_QDELETING)
+	if(modifiers_started)
+		var/list/datum/deathmatch_modifier/our_target = GLOB.deathmatch_game.modifiers
+		for(var/modpath in modifiers)
+			our_target[modpath].on_end_game(src)
+		modifiers_started = FALSE
+	QDEL_LIST(player_spawns)
+	map.release_arena(location)
+	location = null
 
 /datum/deathmatch_lobby/Topic(href, href_list) //This handles the chat Join button href, supposedly
 	var/mob/dead/observer/ghost = usr
@@ -363,11 +392,6 @@
 
 /datum/deathmatch_lobby/ui_state(mob/user)
 	return GLOB.observer_state
-
-/// fills the lobby with fake players for the sake of UI debug, can only be called via VV
-/datum/deathmatch_lobby/proc/fakefill(count)
-	for(var/i in 1 to count)
-		players["[rand(1, 999)]"] = list(MOB_KEY = usr, "host" = FALSE, "ready" = FALSE, LOADOUT_KEY = pick(loadouts))
 
 /datum/deathmatch_lobby/ui_interact(mob/user, datum/tgui/ui)
 	ui = SStgui.try_update_ui(user, src, null)
@@ -405,10 +429,11 @@
 	data["map"]["max_players"] = map.max_players
 
 	data["mod_menu_open"] = mod_menu_open
-	data["modifiers"] = has_auth ? get_modifier_list(is_host, mod_menu_open) : list()
-	data["observers"] = get_observer_list()
-	data["players"] = get_player_list()
+	data["modifiers"] = has_auth ? get_modifier_list(has_auth, mod_menu_open) : list()
+	data["observers"] = get_members(observers)
+	data["players"] = get_members(players)
 	data["playing"] = playing
+	data["loading"] = playing == DEATHMATCH_PRE_PLAYING
 	data["self"] = user.ckey
 
 	if(length(modifiers))
@@ -427,134 +452,98 @@
 
 /datum/deathmatch_lobby/ui_act(action, list/params, datum/tgui/ui, datum/ui_state/state)
 	. = ..()
-	if(. || !isobserver(usr))
-		return
+	if(. || QDELETED(src) || !isobserver(usr) || !usr.client)
+		return FALSE
+
+	var/key = usr.ckey
+	var/list/info = players[key] || observers[key]
+	var/is_admin = check_rights_for(usr.client, R_ADMIN)
+	if((!info || info[MOB_KEY] != usr) && !is_admin)
+		return FALSE
+	if(action == "leave_game" && info && (!playing || observers[key]))
+		ui.close()
+		leave(key)
+		GLOB.deathmatch_game.ui_interact(usr)
+		return TRUE
+	if(playing)
+		return FALSE
 
 	switch(action)
-		if("start_game")
-			if(usr.ckey != host)
-				return FALSE
-			if(map.min_players > players.len)
-				to_chat(usr, span_warning("Not enough players to start yet."))
-				return FALSE
-			start_game()
-			return TRUE
-
-		if("leave_game")
-			if(playing)
-				return FALSE
-			leave(usr.ckey)
-			ui.close()
-			GLOB.deathmatch_game.ui_interact(usr)
-			return TRUE
-
-		if("change_loadout")
-			if(playing)
-				return FALSE
-			if(params["player"] != usr.ckey && host != usr.ckey)
-				return FALSE
-			if(params["loadout"] == "Случайно")
-				players[params["player"]]["loadout"] = pick(loadouts)
-				return TRUE
-			for(var/datum/outfit/deathmatch_loadout/possible_loadout as anything in loadouts)
-				if(params["loadout"] != initial(possible_loadout.display_name))
-					continue
-				players[params["player"]]["loadout"] = possible_loadout
-				break
-			return TRUE
-
 		if("observe")
-			if(playing)
-				return FALSE
-			if(players[usr.ckey])
-				remove_ckey_from_play(usr.ckey)
-				add_observer(usr, host == usr.ckey)
-				return TRUE
-			else if(observers[usr.ckey] && players.len < map.max_players)
-				remove_ckey_from_play(usr.ckey)
-				add_player(usr, loadouts[1], host == usr.ckey)
-				return TRUE
-
+			return toggle_observer(key)
 		if("ready")
-			players[usr.ckey]["ready"] ^= 1 // Toggle.
-			ready_count += (players[usr.ckey]["ready"] * 2) - 1 // scared?
-			if(ready_count >= players.len && players.len >= map.min_players)
+			if(!players[key])
+				return FALSE
+			info["ready"] = !info["ready"]
+			if(all_ready())
 				start_game()
 			return TRUE
-
-		if("host") // Host functions
-			if(playing || (usr.ckey != host && !check_rights(R_ADMIN)))
+		if("change_loadout")
+			if(!players[key] || params["player"] != key)
 				return FALSE
-			var/uckey = params["id"]
+			var/choice = params["loadout"]
+			if(choice == "Случайно")
+				info[LOADOUT_KEY] = pick(loadouts)
+				info["ready"] = FALSE
+				return TRUE
+			for(var/datum/outfit/deathmatch_loadout/loadout as anything in loadouts)
+				if(choice == loadout::display_name)
+					info[LOADOUT_KEY] = loadout
+					info["ready"] = FALSE
+					return TRUE
+			return FALSE
 
+	if(key != host && !is_admin)
+		return FALSE
+	switch(action)
+		if("start_game")
+			return start_game()
+		if("host")
+			if(params["func"] == "change_map")
+				return change_map(params["map"])
+			var/target = params["id"]
+			if(!istext(target) || target == key)
+				return FALSE
+			var/list/target_info = players[target] || observers[target]
+			if(!target_info)
+				return FALSE
 			switch(params["func"])
 				if("Выгнать")
-					leave(uckey)
-					var/umob = get_mob_by_ckey(uckey)
-					var/datum/tgui/uui = SStgui.get_open_ui(umob, src)
-					uui?.close()
-					GLOB.deathmatch_game.ui_interact(umob)
+					var/mob/member = target_info[MOB_KEY]
+					var/datum/tgui/member_ui = SStgui.get_open_ui(member, src)
+					member_ui?.close()
+					leave(target)
+					if(isobserver(member) && member.client && member.ckey == target)
+						GLOB.deathmatch_game.ui_interact(member)
 					return TRUE
 				if("Сделать хостом")
-					if(host == uckey)
-						return FALSE
-					GLOB.deathmatch_game.passoff_lobby(host, uckey)
-					host = uckey
-					return TRUE
+					return GLOB.deathmatch_game.passoff_lobby(host, target)
 				if("Переключить наблюдение")
-					var/umob = get_mob_by_ckey(uckey)
-					if(!umob)
-						return FALSE
-					if(players[uckey])
-						remove_ckey_from_play(uckey)
-						add_observer(umob, host == uckey)
-					else if(observers[uckey] && players.len < map.max_players)
-						remove_ckey_from_play(uckey)
-						add_player(umob, loadouts[1], host == uckey)
-					return TRUE
-				if("change_map")
-					if(playing == DEATHMATCH_PRE_PLAYING)
-						return FALSE
-					if(!(params["map"] in GLOB.deathmatch_game.maps))
-						return FALSE
-					change_map(params["map"])
-					return TRUE
-
-		if("open_mod_menu")
-			mod_menu_open = TRUE
+					return toggle_observer(target)
+		if("open_mod_menu", "exit_mod_menu")
+			mod_menu_open = action == "open_mod_menu"
 			return TRUE
-
-		if("exit_mod_menu")
-			mod_menu_open = FALSE
-			return TRUE
-
 		if("toggle_modifier")
-			var/datum/deathmatch_modifier/modpath = text2path(params["modpath"])
-			if(!ispath(modpath))
-				return TRUE
-			if(usr.ckey != host && !check_rights(R_ADMIN))
-				return TRUE
-			var/datum/deathmatch_modifier/chosen_modifier = GLOB.deathmatch_game.modifiers[modpath]
-			if(!chosen_modifier)
-				return TRUE
+			if(!istext(params["modpath"]))
+				return FALSE
+			var/modpath = text2path(params["modpath"])
+			if(!ispath(modpath, /datum/deathmatch_modifier))
+				return FALSE
+			var/datum/deathmatch_modifier/modifier = GLOB.deathmatch_game.modifiers[modpath]
+			if(!modifier)
+				return FALSE
 			if(modpath in modifiers)
-				unselect_modifier(chosen_modifier)
-				return TRUE
-			if(chosen_modifier.selectable(src))
-				select_modifier(chosen_modifier)
-				return TRUE
-
-		if("admin") // Admin functions
-			if(!check_rights(R_ADMIN))
-				message_admins("[usr.key] has attempted to use admin functions in a deathmatch lobby without being an admin!")
-				log_admin("[key_name(usr)] tried to use the deathmatch lobby admin functions without authorization.")
-				return
-			switch(params["func"])
-				if("Force start")
-					log_admin("[key_name(usr)] force started deathmatch lobby [host].")
-					start_time = 0
-					start_game()
-
+				unselect_modifier(modifier)
+			else if(modifier.selectable(src))
+				select_modifier(modifier)
+			else
+				return FALSE
+			reset_ready()
+			return TRUE
+		if("admin")
+			if(is_admin && params["func"] == "Force start")
+				log_admin("[key_name(usr)] force started deathmatch lobby [host].")
+				return start_game(TRUE)
 	return FALSE
 
 /// Selects the passed modifier.
@@ -573,15 +562,15 @@
 		mod_menu_open = FALSE
 
 /// Helper proc to get modifier data
-/datum/deathmatch_lobby/proc/get_modifier_list(is_host, mod_menu_open)
+/datum/deathmatch_lobby/proc/get_modifier_list(has_auth, mod_menu_open)
 	var/list/modifier_list = list()
 
 	if(!mod_menu_open)
 		return modifier_list
 
 	var/list/our_modifiers = GLOB.deathmatch_game.modifiers
-	for(var/modpath, value in our_modifiers)
-		var/datum/deathmatch_modifier/mod = value
+	for(var/modpath in our_modifiers)
+		var/datum/deathmatch_modifier/mod = our_modifiers[modpath]
 
 		UNTYPED_LIST_ADD(modifier_list, list(
 			"name" = mod.name,
@@ -589,53 +578,24 @@
 			"modpath" = "[modpath]",
 			"loadout_mod" = mod.loadout_mod,
 			"selected" = (modpath in modifiers),
-			"selectable" = is_host && mod.selectable(src),
+			"selectable" = has_auth && mod.selectable(src),
 		))
 
 	return modifier_list
 
 
-/// Helper proc for getting observer data
-/datum/deathmatch_lobby/proc/get_observer_list()
-	var/list/observer_list = list()
-
-	for(var/observer_key, value in observers)
-		var/list/observer_info = value
-		var/mob/observer_mob = observer_info[MOB_KEY]
-
-		if(isnull(observer_mob) || !observer_mob.client)
-			leave(observer_key)
-			continue
-
-		var/list/observer = observer_info.Copy()
-		observer["key"] = observer_key
-
-		UNTYPED_LIST_ADD(observer_list, observer)
-
-	return observer_list
-
-
-/// Helper proc for getting player data
-/datum/deathmatch_lobby/proc/get_player_list()
-	var/list/player_list = list()
-
-	for(var/player_key, value in players)
-		var/list/player_info = value
-		var/mob/player_mob = player_info[MOB_KEY]
-
-		if(isnull(player_mob) || !player_mob.client)
-			leave(player_key)
-			continue
-
-		var/list/player = player_info.Copy()
-
-		var/datum/outfit/deathmatch_loadout/dm_loadout = player_info[LOADOUT_KEY]
-		player[LOADOUT_KEY] = dm_loadout::display_name
-		player["key"] = player_key
-
-		UNTYPED_LIST_ADD(player_list, player)
-
-	return player_list
+/// Rendering must never evict a member or destroy the lobby being rendered.
+/datum/deathmatch_lobby/proc/get_members(list/members)
+	var/list/result = list()
+	for(var/key in members)
+		var/list/info = members[key]
+		var/list/entry = list("key" = key, "host" = (key == host))
+		if(members == players)
+			var/datum/outfit/deathmatch_loadout/loadout = info[LOADOUT_KEY]
+			entry[LOADOUT_KEY] = loadout::display_name
+			entry["ready"] = info["ready"]
+		result += list(entry)
+	return result
 
 #undef MOB_KEY
 #undef LOADOUT_KEY

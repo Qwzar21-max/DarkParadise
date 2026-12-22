@@ -255,14 +255,11 @@ SUBSYSTEM_DEF(mapping)
 	var/list/unused_turfs = src.unused_turfs
 	var/list/world_turf_contents_by_z = GLOB.areas_by_type[world.area].turfs_by_zlevel
 	var/list/lists_to_reserve = src.lists_to_reserve
-	var/index = 0
-	while(index < length(lists_to_reserve))
-		var/list/packet = lists_to_reserve[index + 1]
+	while(length(lists_to_reserve))
+		var/list/packet = lists_to_reserve[1]
 		var/packetlen = length(packet)
 		while(packetlen)
 			if(MC_TICK_CHECK)
-				if(index)
-					lists_to_reserve.Cut(1, index)
 				return
 			var/turf/reserving_turf = packet[packetlen]
 			reserving_turf.empty(RESERVED_TURF_TYPE, null, TRUE)
@@ -277,10 +274,8 @@ SUBSYSTEM_DEF(mapping)
 			packet.len--
 			packetlen = length(packet)
 
-		index++
-		// If we're here, we're done with that lad
-		lists_to_reserve.len--
-	lists_to_reserve.Cut(1, index)
+		// Only discard the completed packet. Other arenas may have been released this tick.
+		lists_to_reserve.Cut(1, 2)
 
 /datum/controller/subsystem/mapping/proc/wipe_reservations(wipe_safety_delay = 100)
 	if(clearing_reserved_turfs || !initialized)			//in either case this is just not needed.
